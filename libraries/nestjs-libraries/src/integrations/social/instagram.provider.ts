@@ -50,6 +50,33 @@ export class InstagramProvider
   override maxConcurrentJob = 400;
   editor = 'normal' as const;
   dto = InstagramDto;
+  // These are the minimum permissions required to connect and publish.
+  // Comment moderation and insights stay available when granted by the Meta
+  // configuration, but they must not block account connection.
+  private readonly unifiedLoginScopes = [
+    'instagram_basic',
+    'instagram_content_publish',
+  ];
+
+  private get unifiedLoginConfigId() {
+    return process.env.INSTAGRAM_CONFIG_ID;
+  }
+
+  private get unifiedLoginRedirectUri() {
+    return `${process.env.FRONTEND_URL}/integrations/social/instagram`;
+  }
+
+  private async unifiedLoginGraphRequest(url: string) {
+    const response = await fetch(url);
+    const body = await response.json().catch(() => ({} as any));
+    if (!response.ok || body?.error) {
+      throw new Error(
+        body?.error?.message || `Meta Graph API error (${response.status})`
+      );
+    }
+    return body;
+  }
+
   maxLength() {
     return 2200;
   }
@@ -480,6 +507,21 @@ export class InstagramProvider
 
   async generateAuthUrl() {
     const state = makeSecureId(6);
+    if (this.unifiedLoginConfigId) {
+      return {
+        url:
+          `https://www.facebook.com/${META_GRAPH_API_VERSION}/dialog/oauth` +
+          `?client_id=${process.env.FACEBOOK_APP_ID}` +
+          `&redirect_uri=${encodeURIComponent(this.unifiedLoginRedirectUri)}` +
+          `&response_type=code` +
+          `&config_id=${this.unifiedLoginConfigId}` +
+          `&override_default_response_type=true` +
+          `&state=${state}`,
+        codeVerifier: makeSecureId(10),
+        state,
+      };
+    }
+
     return {
       url:
         `https://www.facebook.com/${META_GRAPH_API_VERSION}/dialog/oauth` +
@@ -499,6 +541,10 @@ export class InstagramProvider
     codeVerifier: string;
     refresh: string;
   }) {
+    if (this.unifiedLoginConfigId) {
+      return this.authenticateUnifiedLogin(params);
+    }
+
     const getAccessToken = await (
       await fetch(
         `https://graph.facebook.com/${META_GRAPH_API_VERSION}/oauth/access_token` +
@@ -551,9 +597,160 @@ export class InstagramProvider
     };
   }
 
+  private async authenticateUnifiedLogin(params: { code: string }) {
+    let accessToken: string;
+    try {
+      const tokenParams = new URLSearchParams({
+        client_id: process.env.FACEBOOK_APP_ID || '',
+        redirect_uri: this.unifiedLoginRedirectUri,
+        client_secret: process.env.FACEBOOK_APP_SECRET || '',
+        code: params.code,
+      });
+      ({ access_token: accessToken } = await this.unifiedLoginGraphRequest(
+        `https://graph.facebook.com/${META_GRAPH_API_VERSION}/oauth/access_token?${tokenParams}`
+      ));
+    } catch (err) {
+      return (err as Error).message;
+    }
+
+    if (!accessToken) {
+      return 'Meta did not return an access token';
+    }
+
+    let tokenDetails: any;
+    try {
+      const debugParams = new URLSearchParams({
+        input_token: accessToken,
+        access_token: `${process.env.FACEBOOK_APP_ID}|${process.env.FACEBOOK_APP_SECRET}`,
+      });
+      ({ data: tokenDetails } = await this.unifiedLoginGraphRequest(
+        `https://graph.facebook.com/${META_GRAPH_API_VERSION}/debug_token?${debugParams}`
+      ));
+    } catch (err) {
+      return (err as Error).message;
+    }
+
+    if (tokenDetails?.is_valid !== true) {
+      return 'Meta returned an invalid Instagram access token';
+    }
+    if (
+      !process.env.FACEBOOK_APP_ID ||
+      String(tokenDetails?.app_id) !== process.env.FACEBOOK_APP_ID
+    ) {
+      return 'Meta returned an Instagram access token for a different app';
+    }
+
+    const expiresAt = Number(tokenDetails?.expires_at || 0);
+    const now = dayjs().unix();
+    if (expiresAt > 0) {
+      return expiresAt <= now
+        ? 'Meta returned an expired Instagram access token'
+        : 'Meta returned an expiring Instagram token; automatic refresh is not supported';
+    }
+
+    this.checkScopes(this.unifiedLoginScopes, tokenDetails?.scopes || []);
+
+    let me: any;
+    try {
+      me = await this.unifiedLoginGraphRequest(
+        `https://graph.facebook.com/${META_GRAPH_API_VERSION}/me` +
+          `?fields=id,name&access_token=${encodeURIComponent(accessToken)}`
+      );
+    } catch (err) {
+      return `Could not read the Meta account for this token: ${(err as Error).message}`;
+    }
+    const id = me?.id || tokenDetails?.user_id;
+    if (!id) {
+      return 'Could not read the Meta system user for this token';
+    }
+
+    return {
+      id: String(id),
+      name: me?.name || 'Instagram',
+      accessToken,
+      refreshToken: accessToken,
+      expiresIn: expiresAt > 0 ? expiresAt - now : 0,
+      picture: '',
+      username: '',
+    };
+  }
+
+  private async unifiedLoginPages(accessToken: string) {
+    const accounts: { id: string; username?: string }[] = [];
+    const seen = new Set<string>();
+    let nextUrl: string | undefined =
+      `https://graph.facebook.com/${META_GRAPH_API_VERSION}/me/assigned_instagram_accounts` +
+      `?fields=id,username&limit=100&access_token=${encodeURIComponent(
+        accessToken
+      )}`;
+
+    while (nextUrl) {
+      const response = await this.unifiedLoginGraphRequest(nextUrl);
+      for (const account of response.data || []) {
+        if (account?.id && !seen.has(String(account.id))) {
+          seen.add(String(account.id));
+          accounts.push({
+            id: String(account.id),
+            username: account.username,
+          });
+        }
+      }
+      nextUrl = response.paging?.next;
+    }
+
+    if (!accounts.length) {
+      const fallbackIds = (process.env.INSTAGRAM_FALLBACK_ACCOUNT_IDS || '')
+        .split(',')
+        .map((value) => value.trim())
+        .filter((value) => /^\d+$/.test(value));
+
+      for (const fallbackId of fallbackIds) {
+        try {
+          const account = await this.unifiedLoginGraphRequest(
+            `https://graph.facebook.com/${META_GRAPH_API_VERSION}/${fallbackId}` +
+              `?fields=id,username&access_token=${encodeURIComponent(
+                accessToken
+              )}`
+          );
+          if (account?.id && !seen.has(String(account.id))) {
+            seen.add(String(account.id));
+            accounts.push({
+              id: String(account.id),
+              username: account.username,
+            });
+          }
+        } catch {
+          // The token cannot access this account.
+        }
+      }
+    }
+
+    return Promise.all(
+      accounts.map(async (account) => {
+        const info = await this.unifiedLoginGraphRequest(
+          `https://graph.facebook.com/${META_GRAPH_API_VERSION}/${account.id}` +
+            `?fields=username,name,profile_picture_url&access_token=${encodeURIComponent(
+              accessToken
+            )}`
+        ).catch(() => ({} as any));
+
+        return {
+          pageId: account.id,
+          id: account.id,
+          name: info.name || info.username || account.username || account.id,
+          picture: { data: { url: info.profile_picture_url || undefined } },
+        };
+      })
+    );
+  }
+
   @DashboardFunction()
   async pages(token: string) {
     const [accessToken, userToken] = token.split('___');
+    if (this.unifiedLoginConfigId) {
+      return this.unifiedLoginPages(accessToken);
+    }
+
     const seenPageIds = new Set<string>();
     const allFacebookPages: any[] = [];
 
@@ -641,6 +838,23 @@ export class InstagramProvider
     data: { pageId: string; id: string }
   ) {
     const [accessToken, userToken] = token.split('___');
+    if (this.unifiedLoginConfigId) {
+      const info = await this.unifiedLoginGraphRequest(
+        `https://graph.facebook.com/${META_GRAPH_API_VERSION}/${data.id}` +
+          `?fields=id,username,name,profile_picture_url&access_token=${encodeURIComponent(
+            accessToken
+          )}`
+      );
+
+      return {
+        id: String(info.id || data.id),
+        name: info.name || info.username || data.id,
+        picture: info.profile_picture_url || '',
+        access_token: `${accessToken}___${accessToken}`,
+        username: info.username || '',
+      };
+    }
+
     const { access_token, ...all } = await (
       await fetch(
         `https://graph.facebook.com/${META_GRAPH_API_VERSION}/${data.pageId}?fields=access_token,name,picture.type(large)&access_token=${accessToken}`
