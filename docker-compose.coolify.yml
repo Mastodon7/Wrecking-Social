@@ -71,6 +71,10 @@ services:
       FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
       FACEBOOK_LOGIN_CONFIG_ID: ${FACEBOOK_LOGIN_CONFIG_ID:-}
       FACEBOOK_LOGIN_OMIT_SCOPE: ${FACEBOOK_LOGIN_OMIT_SCOPE:-}
+      # Instagram API with Unified Login uses a separate configuration ID
+      # and the Instagram callback, while reusing the Facebook app credentials.
+      INSTAGRAM_CONFIG_ID: ${INSTAGRAM_CONFIG_ID:-}
+      INSTAGRAM_FALLBACK_ACCOUNT_IDS: ${INSTAGRAM_FALLBACK_ACCOUNT_IDS:-}
       # Instagram API with Instagram Login (a separate Meta app; optional)
       INSTAGRAM_APP_ID: ${INSTAGRAM_APP_ID:-}
       INSTAGRAM_APP_SECRET: ${INSTAGRAM_APP_SECRET:-}
