@@ -22,14 +22,19 @@ model Organization {
   isTrailing          Boolean              @default(false)
   shortlink           ShortLinkPreference  @default(ASK)
   autoPost            AutoPost[]
+  evergreenCategories EvergreenCategory[]
   Comments            Comments[]
   credits             Credits[]
   clippings           Clipping[]
+  postApprovals       PostApproval[]
+  approvalSetting     ApprovalSetting?
   customers           Customer[]
+  brandVoices         BrandVoice[]
   errors              Errors[]
   github              GitHub[]
   Integration         Integration[]
   media               Media[]
+  bioPages            BioPage[]
   buyerOrganization   MessagesGroup[]
   notifications       Notifications[]
   plugs               Plugs[]
@@ -37,19 +42,53 @@ model Organization {
   submittedPost       Post[]               @relation("submittedForOrg")
   sets                Sets[]
   signatures          Signatures[]
+  inboxStates         InboxCommentState[]
+  savedReplies        SavedReply[]
+  inboxSettings       InboxSettings?
   subscription        Subscription?
   tags                Tags[]
   thirdParty          ThirdParty[]
+  reportSetting       ReportSetting?
+  reports             Report[]
   usedCodes           UsedCodes[]
   users               UserOrganization[]
   webhooks            Webhooks[]
   oauthApp            OAuthApp[]
   oauthAuthorizations OAuthAuthorization[]
+  linkTracking        LinkTracking?
+  hashtagGroups       HashtagGroup[]
 
   @@index([apiKey])
   @@index([streakSince])
   @@index([paymentId])
   @@index([deletedAt])
+}
+
+// Approval before publishing: whether members' posts need an admin's OK
+model ApprovalSetting {
+  organizationId String       @id
+  required       Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+// One post group (the post on its channels) waiting for, or given, approval.
+// status: PENDING, CHANGES_REQUESTED or APPROVED
+model PostApproval {
+  id             String       @id @default(cuid())
+  organizationId String
+  group          String
+  status         String       @default("PENDING")
+  submittedById  String
+  decidedById    String?
+  note           String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, group])
+  @@index([organizationId, status])
 }
 
 model Tags {
@@ -214,6 +253,37 @@ model Star {
   @@unique([login, date])
 }
 
+// Link-in-bio page, public at /b/<slug>. links: [{ id, label, url }]
+model BioPage {
+  id             String       @id @default(cuid())
+  organizationId String
+  slug           String       @unique
+  title          String
+  bio            String       @default("")
+  avatarUrl      String?
+  accent         String       @default("#086b31")
+  links          Json         @default("[]")
+  published      Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  stats          BioStat[]
+
+  @@index([organizationId])
+}
+
+// Daily page views (linkId "_view") and clicks per link; no visitor data
+model BioStat {
+  id     String   @id @default(cuid())
+  pageId String
+  linkId String
+  day    DateTime @db.Date
+  count  Int      @default(0)
+  page   BioPage  @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@unique([pageId, linkId, day])
+}
+
 model Media {
   id                 String              @id @default(uuid())
   name               String
@@ -354,6 +424,74 @@ model Subscription {
   @@index([deletedAt])
 }
 
+// How a brand writes, learned from its past posts (or written by hand).
+// integrationId "" is the default voice for every channel
+model BrandVoice {
+  id             String       @id @default(cuid())
+  organizationId String
+  integrationId  String       @default("")
+  profile        String
+  learnedFrom    Int          @default(0)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, integrationId])
+}
+
+// Evergreen library: a category of reusable posts and when it goes out.
+// days are ISO weekdays (1 = Monday ... 7 = Sunday), time is HH:mm in timezone
+model EvergreenCategory {
+  id             String           @id @default(cuid())
+  organizationId String
+  name           String
+  days           String           @default("2,4")
+  time           String           @default("11:00")
+  timezone       String           @default("UTC")
+  integrationIds String[]
+  active         Boolean          @default(true)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  deletedAt      DateTime?
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  items          EvergreenItem[]
+  runs           EvergreenRun[]
+
+  @@index([organizationId, deletedAt])
+}
+
+model EvergreenItem {
+  id             String            @id @default(cuid())
+  organizationId String
+  categoryId     String
+  text           String
+  active         Boolean           @default(true)
+  useCount       Int               @default(0)
+  lastUsedAt     DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  deletedAt      DateTime?
+  category       EvergreenCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@index([categoryId, deletedAt])
+}
+
+// One filled slot, so a slot is never filled twice
+model EvergreenRun {
+  id             String            @id @default(cuid())
+  organizationId String
+  categoryId     String
+  slot           DateTime
+  itemId         String
+  postGroup      String?
+  asDraft        Boolean           @default(false)
+  createdAt      DateTime          @default(now())
+  category       EvergreenCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([categoryId, slot])
+  @@index([organizationId, slot])
+}
+
 model Customer {
   id           String        @id @default(uuid())
   name         String
@@ -410,6 +548,47 @@ model Integration {
   @@index([inBetweenSteps])
   @@index([refreshNeeded])
   @@index([disabled])
+}
+
+// Inbox: whether a comment is handled and who handles it. Only the
+// platform's comment ID is kept, never the comment itself
+model InboxCommentState {
+  id             String       @id @default(cuid())
+  organizationId String
+  integrationId  String
+  commentId      String
+  done           Boolean      @default(false)
+  assignedToId   String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, integrationId, commentId])
+  @@index([organizationId, updatedAt])
+  @@index([integrationId])
+}
+
+// Inbox: answers the team reuses
+model SavedReply {
+  id             String       @id @default(cuid())
+  organizationId String
+  title          String
+  content        String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  deletedAt      DateTime?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, deletedAt])
+}
+
+// Inbox: the facts AI reply drafts may use (products, turnaround, links)
+model InboxSettings {
+  organizationId String       @id
+  knowledge      String       @default("")
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 }
 
 model Signatures {
@@ -514,6 +693,35 @@ model Post {
   @@index([lastMessageId])
   @@index([createdAt])
   @@index([integrationId])
+}
+
+// Branding and delivery of the monthly report
+model ReportSetting {
+  organizationId String       @id
+  brandName      String       @default("")
+  logoUrl        String?
+  accent         String       @default("#086b31")
+  timezone       String       @default("UTC")
+  // comma separated email addresses for the monthly email
+  recipients     String       @default("")
+  monthlyEmail   Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+// A generated report: a snapshot of the numbers, shared by its token
+model Report {
+  id             String       @id @default(cuid())
+  organizationId String
+  token          String       @unique
+  month          String
+  auto           Boolean      @default(false)
+  data           Json
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, month])
 }
 
 model Notifications {
@@ -1843,4 +2051,56 @@ model Announcement {
   description String
   color       AnnouncementColor @default(INFO)
   createdAt   DateTime          @default(now())
+}
+
+// One row per published post per day: the engagement numbers the platform
+// reported that day. Kept so Insights can compare posts over time (best
+// posting times, what content performs). Written by the daily
+// postMetricsWorkflow; erased with the channel or the account.
+model PostMetricSnapshot {
+  id             String   @id @default(cuid())
+  organizationId String
+  integrationId  String
+  postId         String
+  day            DateTime @db.Date
+  views          Int?
+  likes          Int?
+  comments       Int?
+  shares         Int?
+  saves          Int?
+  clicks         Int?
+  raw            Json
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([postId, day])
+  @@index([organizationId, day])
+  @@index([integrationId])
+}
+
+// UTM tags added to our own links at publish time, one row per organization
+model LinkTracking {
+  organizationId String       @id
+  enabled        Boolean      @default(false)
+  // only links to these domains get tagged, comma separated (empty = none)
+  domains        String       @default("")
+  medium         String       @default("social")
+  campaign       String       @default("")
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+// Saved sets of hashtags the editor can insert in one click
+model HashtagGroup {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  tags           String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  deletedAt      DateTime?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, deletedAt])
 }

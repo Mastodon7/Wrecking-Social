@@ -15,6 +15,14 @@ services:
     image: ghcr.io/mastodon7/wrecking-social:latest
     pull_policy: always
     restart: always
+    # Restarts the container when the app hangs (see var/docker/healthcheck.js)
+    healthcheck:
+      test: ['CMD', 'node', '/app/var/docker/healthcheck.js']
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 600s
+      start_interval: 10s
     environment:
       # Public address, for example https://app.wreckingsocial.com (no trailing slash)
       MAIN_URL: ${APP_URL:?}
@@ -26,6 +34,14 @@ services:
       REDIS_URL: redis://redis:6379
       TEMPORAL_ADDRESS: temporal:7233
       IS_GENERAL: 'true'
+      # Starts the background jobs: retry posts that missed their time, check
+      # YouTube / Google Business access daily, and remove channels that have
+      # needed a reconnect for 13 days (gone within 15 days)
+      RUN_CRON: 'true'
+      # Platforms not offered on the add-channel screen. Keep it in step with
+      # the homepage and the privacy policy: only platforms we have an app for.
+      # Remove one from this list once its app is set up and approved
+      HIDDEN_PROVIDERS: ${HIDDEN_PROVIDERS:-reddit,mastodon,discord,slack,telegram,dribbble,kick,twitch,lemmy,wrapcast,nostr,vk,medium,devto,hashnode,wordpress,listmonk,moltbook,whop,skool,mewe,tumblr}
       DISABLE_REGISTRATION: ${DISABLE_REGISTRATION:-false}
       STORAGE_PROVIDER: local
       UPLOAD_DIRECTORY: /uploads
@@ -53,14 +69,32 @@ services:
       # Social platform apps, filled in as each one is approved
       FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-}
       FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
+      FACEBOOK_LOGIN_CONFIG_ID: ${FACEBOOK_LOGIN_CONFIG_ID:-}
+      FACEBOOK_LOGIN_OMIT_SCOPE: ${FACEBOOK_LOGIN_OMIT_SCOPE:-}
+      # Instagram API with Unified Login uses a separate configuration ID
+      # and the Instagram callback, while reusing the Facebook app credentials.
+      INSTAGRAM_CONFIG_ID: ${INSTAGRAM_CONFIG_ID:-}
+      INSTAGRAM_FALLBACK_ACCOUNT_IDS: ${INSTAGRAM_FALLBACK_ACCOUNT_IDS:-}
+      # Instagram API with Instagram Login (a separate Meta app; optional)
+      INSTAGRAM_APP_ID: ${INSTAGRAM_APP_ID:-}
+      INSTAGRAM_APP_SECRET: ${INSTAGRAM_APP_SECRET:-}
       THREADS_APP_ID: ${THREADS_APP_ID:-}
       THREADS_APP_SECRET: ${THREADS_APP_SECRET:-}
       YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
       YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
+      # Google Business Profile. Empty = use the YouTube client above
+      GOOGLE_GMB_CLIENT_ID: ${GOOGLE_GMB_CLIENT_ID:-}
+      GOOGLE_GMB_CLIENT_SECRET: ${GOOGLE_GMB_CLIENT_SECRET:-}
       LINKEDIN_CLIENT_ID: ${LINKEDIN_CLIENT_ID:-}
       LINKEDIN_CLIENT_SECRET: ${LINKEDIN_CLIENT_SECRET:-}
+      # LinkedIn Company Pages: Community Management must be alone on its
+      # LinkedIn app. Empty = use the LinkedIn app above
+      LINKEDIN_PAGE_CLIENT_ID: ${LINKEDIN_PAGE_CLIENT_ID:-}
+      LINKEDIN_PAGE_CLIENT_SECRET: ${LINKEDIN_PAGE_CLIENT_SECRET:-}
       TIKTOK_CLIENT_ID: ${TIKTOK_CLIENT_ID:-}
       TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
+      TIKTOK_BUSINESS_CLIENT_ID: ${TIKTOK_BUSINESS_CLIENT_ID:-}
+      TIKTOK_BUSINESS_CLIENT_SECRET: ${TIKTOK_BUSINESS_CLIENT_SECRET:-}
       PINTEREST_CLIENT_ID: ${PINTEREST_CLIENT_ID:-}
       PINTEREST_CLIENT_SECRET: ${PINTEREST_CLIENT_SECRET:-}
       X_API_KEY: ${X_API_KEY:-}
@@ -70,6 +104,9 @@ services:
 
       # AI writing help (optional)
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # Claude, for the AI summary on the Insights page
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:-}
 
       # Billing (optional, leave empty until plans are ready)
       STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-}

@@ -48,8 +48,14 @@ export async function proxy(request: NextRequest) {
   if (
     nextUrl.pathname.startsWith('/uploads/') ||
     nextUrl.pathname.startsWith('/p/') ||
+    // public link-in-bio pages
+    nextUrl.pathname.startsWith('/b/') ||
     nextUrl.pathname.startsWith('/provider/') ||
     nextUrl.pathname.startsWith('/icons/') ||
+    // shared monthly reports (unguessable link)
+    nextUrl.pathname.startsWith('/r/') ||
+    // images of the public website (homepage photo)
+    nextUrl.pathname.startsWith('/website/') ||
     // the consent screen of MCP / OAuth clients handles signed-out visitors
     // itself (sign in and come back, or connect a self-hosted instance)
     nextUrl.pathname.startsWith('/oauth/authorize')

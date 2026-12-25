@@ -1,5 +1,6 @@
 'use client';
 
+import { platformName } from '@gitroom/frontend/components/ui/platform.name';
 import useSWR from 'swr';
 import { useCallback, useMemo, useState } from 'react';
 import { capitalize, orderBy } from 'lodash';
@@ -11,6 +12,7 @@ import {
 } from '@gitroom/frontend/components/ui/platform.icon.component';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { RenderAnalytics } from '@gitroom/frontend/components/platform-analytics/render.analytics';
+import { RecentPosts } from '@gitroom/frontend/components/platform-analytics/recent.posts';
 import { Select } from '@gitroom/react/form/select';
 import { Button } from '@gitroom/react/form/button';
 import { useRouter } from 'next/navigation';
@@ -298,7 +300,12 @@ export const PlatformAnalytics = () => {
                       : integration.disabled && 'opacity-50'
                   )}
                 >
-                  {integration.name}
+                  <div className="flex flex-col leading-[1.2] min-w-0">
+                    <span className="truncate">{integration.name}</span>
+                    <span className="truncate text-[11px] text-textItemBlur">
+                      {platformName(integration.identifier)}
+                    </span>
+                  </div>
                 </div>
               </div>
             ))}
@@ -306,6 +313,31 @@ export const PlatformAnalytics = () => {
         </div>
       </div>
       <div className="bg-newBgColorInner flex-1 flex-col flex p-[20px] mobile:p-[12px] gap-[12px]">
+        {!!currentIntegration && (
+          // The account these numbers belong to: its name, and the handle
+          // the platform returned at connect (TikTok: user.info.profile)
+          <div className="flex items-center gap-[12px]">
+            <ImageWithFallback
+              fallbackSrc={`/icons/platforms/${currentIntegration.identifier}.png`}
+              src={currentIntegration.picture}
+              className="rounded-full"
+              alt={currentIntegration.name}
+              width={44}
+              height={44}
+            />
+            <div className="flex flex-col">
+              <div className="text-[16px] font-[600]">
+                {currentIntegration.name}
+              </div>
+              {!!currentIntegration.display && (
+                <div className="text-[13px] text-textItemBlur">
+                  @{String(currentIntegration.display).replace(/^@/, '')}
+                  {currentIntegration.identifier === 'tiktok' && ' · TikTok profile'}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
         {!!options.length && (
           <div className="flex-1 flex flex-col gap-[14px]">
             <div className="max-w-[200px]">
@@ -328,6 +360,13 @@ export const PlatformAnalytics = () => {
                 <RenderAnalytics integration={currentIntegration} date={keys} />
               )}
             </div>
+            {currentIntegration?.identifier === 'tiktok' && !refresh && (
+              <RecentPosts
+                key={currentIntegration.id}
+                integrationId={currentIntegration.id}
+                title="Recent TikTok videos"
+              />
+            )}
           </div>
         )}
       </div>

@@ -1,3 +1,4 @@
+import { metaUserFromSignedRequest } from '@gitroom/nestjs-libraries/integrations/social/meta.signed.request';
 import {
   AuthTokenDetails,
   PostDetails,
@@ -29,6 +30,7 @@ export class InstagramStandaloneProvider
   implements SocialProvider
 {
   identifier = 'instagram-standalone';
+
   name = 'Instagram\n(Standalone)';
   isBetweenSteps = false;
   refreshCron = true;
@@ -281,6 +283,40 @@ export class InstagramStandaloneProvider
     );
   }
 
+  async listComments(
+    id: string,
+    accessToken: string,
+    postId: string,
+    integration: Integration
+  ) {
+    return instagramProvider.listComments(
+      id,
+      accessToken,
+      postId,
+      integration,
+      'graph.instagram.com'
+    );
+  }
+
+  async replyToComment(
+    id: string,
+    accessToken: string,
+    postId: string,
+    commentId: string,
+    message: string,
+    integration: Integration
+  ) {
+    return instagramProvider.replyToComment(
+      id,
+      accessToken,
+      postId,
+      commentId,
+      message,
+      integration,
+      'graph.instagram.com'
+    );
+  }
+
   async analytics(id: string, accessToken: string, date: number) {
     return instagramProvider.analytics(
       id,
@@ -302,6 +338,14 @@ export class InstagramStandaloneProvider
       postId,
       date,
       'graph.instagram.com'
+    );
+  }
+
+  // Meta's deauthorize / data deletion callbacks of this app
+  platformUserFromCallback(body: Record<string, unknown>) {
+    return metaUserFromSignedRequest(
+      process.env.INSTAGRAM_APP_SECRET,
+      body?.signed_request
     );
   }
 }

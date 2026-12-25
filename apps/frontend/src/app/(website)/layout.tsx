@@ -3,7 +3,7 @@ import { ReactNode } from 'react';
 import { Metadata } from 'next';
 import clsx from 'clsx';
 import {
-  bricolageGrotesque,
+  interDisplay,
   dmSans,
 } from '@gitroom/frontend/fonts/wrecking-social/wrecking.social.font';
 import { WebsiteHeader } from '@gitroom/frontend/components/website/website.header';
@@ -17,7 +17,7 @@ export const metadata: Metadata = {
     template: '%s | Wrecking Social',
   },
   description:
-    'Wrecking Social is a social media publishing platform. Create, schedule and publish posts to Facebook, Instagram, LinkedIn, TikTok, YouTube, X and more from one calendar.',
+    'Wrecking Social is a social media publishing platform. Create, schedule and publish posts to Facebook, Instagram, Threads, LinkedIn, TikTok, YouTube, Pinterest and more from one calendar.',
   icons: {
     icon: [{ url: '/favicon.ico', sizes: 'any' }],
     apple: '/wrecking-social-icon-180.png',
@@ -34,7 +34,7 @@ export default function WebsiteLayout({ children }: { children: ReactNode }) {
     <html lang="en">
       <body
         className={clsx(
-          bricolageGrotesque.variable,
+          interDisplay.variable,
           dmSans.variable,
           'min-h-screen flex flex-col'
         )}

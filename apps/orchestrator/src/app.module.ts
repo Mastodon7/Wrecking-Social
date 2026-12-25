@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { PostActivity } from '@gitroom/orchestrator/activities/post.activity';
+import { EvergreenActivity } from '@gitroom/orchestrator/activities/evergreen.activity';
 import { getTemporalModule } from '@gitroom/nestjs-libraries/temporal/temporal.module';
 import { DatabaseModule } from '@gitroom/nestjs-libraries/database/prisma/database.module';
 import { AutopostActivity } from '@gitroom/orchestrator/activities/autopost.activity';
@@ -8,17 +9,20 @@ import { IntegrationsActivity } from '@gitroom/orchestrator/activities/integrati
 import { VideoActivity } from '@gitroom/orchestrator/activities/video.activity';
 import { MediaActivity } from '@gitroom/orchestrator/activities/media.activity';
 import { ClippingActivity } from '@gitroom/orchestrator/activities/clipping.activity';
+import { ReportsActivity } from '@gitroom/orchestrator/activities/reports.activity';
 import { VideoModule } from '@gitroom/nestjs-libraries/videos/video.module';
 import { HealthController } from '@gitroom/orchestrator/health.controller';
 
 const activities = [
   PostActivity,
+  EvergreenActivity,
   AutopostActivity,
   EmailActivity,
   IntegrationsActivity,
   VideoActivity,
   MediaActivity,
   ClippingActivity,
+  ReportsActivity,
 ];
 @Module({
   imports: [

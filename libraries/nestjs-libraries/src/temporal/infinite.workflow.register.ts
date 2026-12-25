@@ -10,8 +10,44 @@ export class InfiniteWorkflowRegister implements OnModuleInit {
       try {
         await this._temporalService.client
           ?.getRawClient()
+          ?.workflow?.start('monthlyReportsWorkflow', {
+            workflowId: 'monthly-reports-workflow',
+            taskQueue: 'main',
+          });
+      } catch (err) {}
+
+      try {
+        await this._temporalService.client
+          ?.getRawClient()
           ?.workflow?.start('missingPostWorkflow', {
             workflowId: 'missing-post-workflow',
+            taskQueue: 'main',
+          });
+      } catch (err) {}
+
+      try {
+        await this._temporalService.client
+          ?.getRawClient()
+          ?.workflow?.start('disconnectedChannelsWorkflow', {
+            workflowId: 'disconnected-channels-workflow',
+            taskQueue: 'main',
+          });
+      } catch (err) {}
+
+      try {
+        await this._temporalService.client
+          ?.getRawClient()
+          ?.workflow?.start('postMetricsWorkflow', {
+            workflowId: 'post-metrics-workflow',
+            taskQueue: 'main',
+          });
+      } catch (err) {}
+
+      try {
+        await this._temporalService.client
+          ?.getRawClient()
+          ?.workflow?.start('evergreenWorkflow', {
+            workflowId: 'evergreen-workflow',
             taskQueue: 'main',
           });
       } catch (err) {}

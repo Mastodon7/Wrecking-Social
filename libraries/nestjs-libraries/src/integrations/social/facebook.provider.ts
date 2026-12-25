@@ -1,11 +1,14 @@
+import { metaUserFromSignedRequest } from '@gitroom/nestjs-libraries/integrations/social/meta.signed.request';
 import {
   AnalyticsData,
   AuthTokenDetails,
   PendingCheckResponse,
+  PlatformComment,
   PostDetails,
   PostResponse,
   SocialProvider,
 } from '@gitroom/nestjs-libraries/integrations/social/social.integrations.interface';
+import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
 import { makeSecureId } from '@gitroom/nestjs-libraries/services/make.secure.id';
 import dayjs from 'dayjs';
 import {
@@ -39,7 +42,11 @@ const AI_DISCLOSURE_TIMEOUT = 30_000;
 )
 export class FacebookProvider extends SocialAbstract implements SocialProvider {
   identifier = 'facebook';
-  name = 'Facebook Page';
+
+  // Instagram connected through Facebook login uses the same Meta app, so
+  // this app's deauthorize / data deletion callbacks remove it too
+  callbackProviders = ['facebook', 'instagram'];
+  name = 'Facebook\n(Business Page)';
   isBetweenSteps = true;
   scopes = [
     'pages_show_list',
@@ -47,6 +54,7 @@ export class FacebookProvider extends SocialAbstract implements SocialProvider {
     'pages_manage_posts',
     'pages_manage_engagement',
     'pages_read_engagement',
+    'pages_read_user_content',
     'read_insights',
   ];
   override maxConcurrentJob = 500; // Facebook has reasonable rate limits
@@ -309,6 +317,15 @@ export class FacebookProvider extends SocialAbstract implements SocialProvider {
 
   async generateAuthUrl() {
     const state = makeSecureId(6);
+    // Facebook Login for Business: a configuration (Meta dashboard, User
+    // access token type) carries the permissions and the asset selection.
+    // Unset keeps the classic scope-only dialog. FACEBOOK_LOGIN_OMIT_SCOPE
+    // drops the scope list when a configuration is used, in case Meta rejects
+    // both together. Only this Pages connector reads these; Instagram through
+    // Facebook needs a configuration of its own.
+    const configId = (process.env.FACEBOOK_LOGIN_CONFIG_ID || '').trim();
+    const sendScope =
+      !configId || process.env.FACEBOOK_LOGIN_OMIT_SCOPE !== 'true';
     return {
       url:
         `https://www.facebook.com/${META_GRAPH_API_VERSION}/dialog/oauth` +
@@ -317,7 +334,8 @@ export class FacebookProvider extends SocialAbstract implements SocialProvider {
           `${process.env.FRONTEND_URL}/integrations/social/facebook`
         )}` +
         `&state=${state}` +
-        `&scope=${this.scopes.join(',')}`,
+        (configId ? `&config_id=${encodeURIComponent(configId)}` : '') +
+        (sendScope ? `&scope=${this.scopes.join(',')}` : ''),
       codeVerifier: makeSecureId(10),
       state,
     };
@@ -1068,6 +1086,62 @@ export class FacebookProvider extends SocialAbstract implements SocialProvider {
     ];
   }
 
+  async listComments(
+    id: string,
+    accessToken: string,
+    postId: string
+  ): Promise<PlatformComment[]> {
+    const fields = 'id,message,created_time,from{id,name,picture},permalink_url';
+    const { data } = await (
+      await this.fetch(
+        `https://graph.facebook.com/${META_GRAPH_API_VERSION}/${postId}/comments?fields=${fields},comments.limit(25){${fields}}&order=reverse_chronological&limit=50&access_token=${accessToken}`,
+        {},
+        'list comments'
+      )
+    ).json();
+
+    const toComment = (comment: any): PlatformComment => ({
+      id: comment.id,
+      text: comment.message || '',
+      createdAt: comment.created_time,
+      author: {
+        name: comment.from?.name || 'Facebook user',
+        picture: comment.from?.picture?.data?.url,
+      },
+      own: !!comment.from?.id && comment.from.id === id,
+      url: comment.permalink_url,
+    });
+
+    // Facebook nests one level: answering a reply goes under its comment
+    return (data || []).flatMap((comment: any) => [
+      toComment(comment),
+      ...(comment.comments?.data || []).map((reply: any) => ({
+        ...toComment(reply),
+        parentId: comment.id,
+        replyToId: comment.id,
+      })),
+    ]);
+  }
+
+  async replyToComment(
+    id: string,
+    accessToken: string,
+    postId: string,
+    commentId: string,
+    message: string,
+    integration: Integration
+  ) {
+    const [reply] = await this.comment(
+      id,
+      postId,
+      commentId,
+      accessToken,
+      [{ id: makeId(10), message, settings: {} as FacebookDto, media: [] }],
+      integration
+    );
+    return { id: reply.postId, url: reply.releaseURL };
+  }
+
   async analytics(
     id: string,
     accessToken: string,
@@ -1319,5 +1393,13 @@ export class FacebookProvider extends SocialAbstract implements SocialProvider {
       console.error('Error fetching Facebook video post analytics:', err);
       return [];
     }
+  }
+
+  // Meta's deauthorize / data deletion callbacks of this app
+  platformUserFromCallback(body: Record<string, unknown>) {
+    return metaUserFromSignedRequest(
+      process.env.FACEBOOK_APP_SECRET,
+      body?.signed_request
+    );
   }
 }

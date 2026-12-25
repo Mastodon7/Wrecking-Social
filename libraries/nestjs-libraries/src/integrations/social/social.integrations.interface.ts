@@ -65,6 +65,21 @@ export interface IAuthenticator {
     id: string,
     accessToken: string
   ): Promise<{ id: string; url: string }[]>;
+  // The account's most recent posts on the platform with their numbers,
+  // listed on the Analytics page
+  recentPosts?(id: string, accessToken: string): Promise<RecentPost[]>;
+}
+
+export interface RecentPost {
+  id: string;
+  caption: string;
+  thumbnail: string | null;
+  url: string | null;
+  publishedAt: string | null;
+  views: number | null;
+  likes: number | null;
+  comments: number | null;
+  shares: number | null;
 }
 
 export interface AnalyticsData {
@@ -73,6 +88,23 @@ export interface AnalyticsData {
   percentageChange: number;
 }
 
+
+// A comment or reply someone left on a published post, read from the
+// platform when the inbox is opened (never stored)
+export type PlatformComment = {
+  id: string; // The platform's id of the comment
+  parentId?: string; // Set on a reply to another comment
+  replyToId?: string; // The id replyToComment needs to answer this comment, for platforms that only nest one level (defaults to id)
+  text: string;
+  createdAt: string; // ISO date
+  author: {
+    name: string;
+    username?: string;
+    picture?: string;
+  };
+  own?: boolean; // Left by the connected channel itself
+  url?: string; // Link to the comment on the platform
+};
 
 export type GenerateAuthUrlResponse = {
   url: string;
@@ -192,6 +224,15 @@ export interface SocialProvider
   convertToJPEG?: boolean;
   stripLinks?: () => boolean;
   refreshCron?: boolean;
+  // Cancels the authorization on the platform when the channel is deleted
+  // (in the app, by account deletion or by the disconnected-channel cleanup).
+  // Platforms such as YouTube require it. Best effort: an error is logged and
+  // never blocks the deletion
+  revokeAccess?(accessToken: string, refreshToken: string): Promise<void>;
+  // Checked once a day, even when the channel publishes nothing, so access
+  // removed in the platform's own settings is noticed and starts the
+  // disconnected-channel cleanup (YouTube requires deletion within 30 days)
+  dailyAuthorizationCheck?: boolean;
   refreshErrorMessage?(err: any): string | undefined;
   dto?: any;
   maxLength: (additionalSettings?: any, settings?: any) => number;
@@ -247,8 +288,32 @@ export interface SocialProvider
     | { none: true }
   >;
   mentionFormat?(idOrHandle: string, name: string): string;
+  // A platform's own "app removed" / "delete my data" callback (for example
+  // Meta's deauthorize and data deletion callbacks): returns the platform
+  // user id the request is about, or null when the request is not genuine
+  platformUserFromCallback?(body: Record<string, unknown>): string | null;
+  // Providers whose channels are connected through the same platform app, so
+  // that app's callback removes them too (defaults to this provider)
+  callbackProviders?: string[];
   fetchPageInformation?(
     accessToken: string,
     data: any
   ): Promise<FetchPageInformationResult>;
+  // Comments and replies other people left on a published post (postId is
+  // the stored releaseId), newest first. Read on demand for the inbox
+  listComments?(
+    id: string,
+    accessToken: string,
+    postId: string,
+    integration: Integration
+  ): Promise<PlatformComment[]>;
+  // Answers a comment returned by listComments, as the connected channel
+  replyToComment?(
+    id: string,
+    accessToken: string,
+    postId: string,
+    commentId: string,
+    message: string,
+    integration: Integration
+  ): Promise<{ id: string; url?: string }>;
 }

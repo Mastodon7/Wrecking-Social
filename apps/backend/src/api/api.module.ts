@@ -9,6 +9,8 @@ import { PaymentService } from '@gitroom/nestjs-libraries/services/payment/payme
 import { PaymentProviderManager } from '@gitroom/nestjs-libraries/services/payment/payment.provider.manager';
 import { RevenueCatProvider } from '@gitroom/nestjs-libraries/services/payment/providers/revenuecat.provider';
 import { AnalyticsController } from '@gitroom/backend/api/routes/analytics.controller';
+import { InsightsController } from '@gitroom/backend/api/routes/insights.controller';
+import { LinkToolsController } from '@gitroom/backend/api/routes/link-tools.controller';
 import { PoliciesGuard } from '@gitroom/backend/services/auth/permissions/permissions.guard';
 import { PermissionsService } from '@gitroom/backend/services/auth/permissions/permissions.service';
 import { IntegrationsController } from '@gitroom/backend/api/routes/integrations.controller';
@@ -29,17 +31,28 @@ import { ExtractContentService } from '@gitroom/nestjs-libraries/openai/extract.
 import { CodesService } from '@gitroom/nestjs-libraries/services/codes.service';
 import { CopilotController } from '@gitroom/backend/api/routes/copilot.controller';
 import { PublicController } from '@gitroom/backend/api/routes/public.controller';
+import {
+  BioController,
+  PublicBioController,
+} from '@gitroom/backend/api/routes/bio.controller';
 import { RootController } from '@gitroom/backend/api/routes/root.controller';
 import { TrackService } from '@gitroom/nestjs-libraries/track/track.service';
 import { ShortLinkService } from '@gitroom/nestjs-libraries/short-linking/short.link.service';
 import { WebhookController } from '@gitroom/backend/api/routes/webhooks.controller';
 import { SignatureController } from '@gitroom/backend/api/routes/signature.controller';
+import { InboxToolsController } from '@gitroom/backend/api/routes/inbox-tools.controller';
 import { AutopostController } from '@gitroom/backend/api/routes/autopost.controller';
 import { SetsController } from '@gitroom/backend/api/routes/sets.controller';
 import { ThirdPartyController } from '@gitroom/backend/api/routes/third-party.controller';
+import { EvergreenController } from '@gitroom/backend/api/routes/evergreen.controller';
 import { MonitorController } from '@gitroom/backend/api/routes/monitor.controller';
+import { ContentToolsController } from '@gitroom/backend/api/routes/content-tools.controller';
 import { NoAuthIntegrationsController } from '@gitroom/backend/api/routes/no.auth.integrations.controller';
 import { EnterpriseController } from '@gitroom/backend/api/routes/enterprise.controller';
+import {
+  PublicReportsController,
+  ReportsController,
+} from '@gitroom/backend/api/routes/reports.controller';
 import { OAuthAppController } from '@gitroom/backend/api/routes/oauth-app.controller';
 import { ApprovedAppsController } from '@gitroom/backend/api/routes/approved-apps.controller';
 import {
@@ -47,7 +60,9 @@ import {
   OAuthAuthorizedController,
 } from '@gitroom/backend/api/routes/oauth.controller';
 import { AnnouncementsController } from '@gitroom/backend/api/routes/announcements.controller';
+import { CarouselController } from '@gitroom/backend/api/routes/carousel.controller';
 import { AdminController } from '@gitroom/backend/api/routes/admin.controller';
+import { BrandVoiceController } from '@gitroom/backend/api/routes/brand-voice.controller';
 import { AuthProviderManager } from '@gitroom/backend/services/auth/providers/providers.manager';
 import { GithubProvider } from '@gitroom/backend/services/auth/providers/github.provider';
 import { GoogleProvider } from '@gitroom/backend/services/auth/providers/google.provider';
@@ -56,10 +71,14 @@ import { FarcasterProvider } from '@gitroom/backend/services/auth/providers/farc
 import { WalletProvider } from '@gitroom/backend/services/auth/providers/wallet.provider';
 import { OauthProvider } from '@gitroom/backend/services/auth/providers/oauth.provider';
 import { StripeController } from '@gitroom/backend/api/routes/stripe.controller';
+import { ApprovalsController } from '@gitroom/backend/api/routes/approvals.controller';
+import { PlatformCallbacksController } from '@gitroom/backend/api/routes/platform.callbacks.controller';
 
 const authenticatedController = [
   UsersController,
   AnalyticsController,
+  InsightsController,
+  LinkToolsController,
   IntegrationsController,
   SettingsController,
   PostsController,
@@ -68,13 +87,21 @@ const authenticatedController = [
   BillingController,
   NotificationsController,
   CopilotController,
+  BrandVoiceController,
   WebhookController,
+  ApprovalsController,
   SignatureController,
+  InboxToolsController,
   AutopostController,
+  CarouselController,
   SetsController,
+  ContentToolsController,
   ThirdPartyController,
+  EvergreenController,
   OAuthAppController,
+  BioController,
   ApprovedAppsController,
+  ReportsController,
   OAuthAuthorizedController,
   AnnouncementsController,
   AdminController,
@@ -92,10 +119,13 @@ const authenticatedController = [
         RootController,
         PaymentController,
         StripeController,
+        PlatformCallbacksController,
         AuthController,
         PublicController,
+        PublicBioController,
         MonitorController,
         EnterpriseController,
+        PublicReportsController,
         NoAuthIntegrationsController,
         OAuthController,
         MediaWidgetController,

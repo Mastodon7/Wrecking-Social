@@ -9,6 +9,7 @@ import { IntegrationRepository } from '@gitroom/nestjs-libraries/database/prisma
 import { IntegrationManager } from '@gitroom/nestjs-libraries/integrations/integration.manager';
 import {
   AnalyticsData,
+  RecentPost,
   SocialProvider,
 } from '@gitroom/nestjs-libraries/integrations/social/social.integrations.interface';
 import { Integration, Organization } from '@prisma/client';
@@ -402,12 +403,116 @@ export class IntegrationService {
     return this._integrationRepository.enableChannel(org, id);
   }
 
+  getActiveChannelsOfPlatformUser(providers: string[], platformUserId: string) {
+    return this._integrationRepository.getActiveChannelsOfPlatformUser(
+      providers,
+      platformUserId
+    );
+  }
+
+  getChannelsDisconnectedBefore(date: Date) {
+    return this._integrationRepository.getChannelsDisconnectedBefore(date);
+  }
+
   async getPostsForChannel(org: string, id: string) {
     return this._integrationRepository.getPostsForChannel(org, id);
   }
 
   async deleteChannel(org: string, id: string) {
+    const integration = await this._integrationRepository.getIntegrationById(
+      org,
+      id
+    );
+    if (integration && !integration.deletedAt) {
+      await this.revokeAccess(integration);
+    }
+
     return this._integrationRepository.deleteChannel(org, id);
+  }
+
+  // Before the stored tokens of a channel are destroyed, ask the platform to
+  // cancel the authorization too (YouTube requires it on disconnect). Skipped
+  // when the same platform account is still connected in another workspace,
+  // because revoking would cut that channel off as well. Never blocks the
+  // deletion
+  async revokeAccess(
+    integration: Pick<
+      Integration,
+      'id' | 'providerIdentifier' | 'internalId' | 'token' | 'refreshToken'
+    >
+  ) {
+    const provider = this._integrationManager.getSocialIntegration(
+      integration.providerIdentifier
+    );
+    if (!provider?.revokeAccess) {
+      return;
+    }
+
+    try {
+      if (
+        await this._integrationRepository.isConnectedElsewhere(
+          integration.providerIdentifier,
+          integration.internalId,
+          integration.id
+        )
+      ) {
+        return;
+      }
+
+      await provider.revokeAccess(
+        integration.token || '',
+        integration.refreshToken || ''
+      );
+    } catch (err) {
+      console.error(
+        `Could not revoke ${integration.providerIdentifier} access of channel ${integration.id}`,
+        (err as Error)?.message || err
+      );
+    }
+  }
+
+  async revokeAccessForOrganization(org: string) {
+    const channels =
+      await this._integrationRepository.getActiveChannelsWithTokens({
+        organizationId: org,
+      });
+    for (const channel of channels) {
+      await this.revokeAccess(channel);
+    }
+  }
+
+  // Refreshes the token of every connected channel whose platform requires
+  // it (YouTube, Google Business Profile), even one that publishes nothing.
+  // A refresh that fails because access was removed in the platform's own
+  // settings flags the channel, which starts the disconnected-channel cleanup
+  async checkDailyAuthorizations() {
+    const providers = this._integrationManager.dailyAuthorizationCheckProviders();
+    if (!providers.length) {
+      return;
+    }
+
+    const channels =
+      await this._integrationRepository.getActiveChannelsWithTokens({
+        providers,
+      });
+
+    for (const channel of channels) {
+      if (channel.refreshNeeded || channel.inBetweenSteps || !channel.refreshToken) {
+        continue;
+      }
+
+      try {
+        await this._refreshIntegrationService.refresh(
+          channel,
+          'Access to this channel was removed on the platform'
+        );
+      } catch (err) {
+        console.error(
+          `Daily authorization check failed for channel ${channel.id}`,
+          (err as Error)?.message || err
+        );
+      }
+    }
   }
 
   async disableIntegrations(org: string, totalChannels: number) {
@@ -590,6 +695,63 @@ export class IntegrationService {
         'Failed to generate auth URL',
         HttpStatus.INTERNAL_SERVER_ERROR
       );
+    }
+  }
+
+  // The channel's most recent posts on the platform with their numbers
+  // (TikTok: public videos from video.list), cached for 15 minutes
+  async recentPosts(
+    org: Organization,
+    integration: string,
+    forceRefresh = false
+  ): Promise<RecentPost[]> {
+    const getIntegration = await this.getIntegrationById(org.id, integration);
+    if (!getIntegration || getIntegration.type !== 'social') {
+      return [];
+    }
+
+    const integrationProvider = this._integrationManager.getSocialIntegration(
+      getIntegration.providerIdentifier
+    );
+    if (!integrationProvider?.recentPosts) {
+      return [];
+    }
+
+    if (
+      dayjs(getIntegration?.tokenExpiration).isBefore(dayjs()) ||
+      forceRefresh
+    ) {
+      const data = await this._refreshIntegrationService.refresh(
+        getIntegration
+      );
+      if (!data || !data.accessToken) {
+        return [];
+      }
+      getIntegration.token = data.accessToken;
+      if (integrationProvider.refreshWait) {
+        await timer(10000);
+      }
+    }
+
+    const cacheKey = `integration-recent:${org.id}:${integration}`;
+    const cached = await ioRedis.get(cacheKey);
+    if (cached && !forceRefresh) {
+      return JSON.parse(cached);
+    }
+
+    try {
+      const posts = await integrationProvider.recentPosts(
+        getIntegration.internalId,
+        getIntegration.token
+      );
+      await ioRedis.set(cacheKey, JSON.stringify(posts), 'EX', 900);
+      return posts;
+    } catch (e) {
+      if (e instanceof RefreshToken && !forceRefresh) {
+        return this.recentPosts(org, integration, true);
+      }
+      console.log('Could not load recent posts', e);
+      return [];
     }
   }
 

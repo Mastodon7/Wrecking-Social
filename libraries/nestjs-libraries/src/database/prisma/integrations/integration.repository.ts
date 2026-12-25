@@ -23,6 +23,8 @@ export class IntegrationRepository {
     private _exisingPlugData: PrismaRepository<'exisingPlugData'>,
     private _customers: PrismaRepository<'customer'>,
     private _mentions: PrismaRepository<'mentions'>,
+    private _metrics: PrismaRepository<'postMetricSnapshot'>,
+    private _inboxStates: PrismaRepository<'inboxCommentState'>,
     private _encryptionService: EncryptionService
   ) {}
 
@@ -383,6 +385,20 @@ export class IntegrationRepository {
           ]),
         }
       : {};
+    // deleteChannel hashes the name of a deleted channel, so a deleted channel
+    // that is connected again gets its name back. A live channel keeps its
+    // stored name, as before
+    const previous = await this._integration.model.integration.findUnique({
+      where: {
+        organizationId_internalId: {
+          internalId,
+          organizationId: org,
+        },
+      },
+      select: {
+        deletedAt: true,
+      },
+    });
     const upsert = await this._integration.model.integration.upsert({
       where: {
         organizationId_internalId: {
@@ -424,6 +440,7 @@ export class IntegrationRepository {
             }
           : {}),
         ...(picture ? { picture } : {}),
+        ...(previous?.deletedAt ? { name } : {}),
         profile: username,
         providerIdentifier: provider,
         token,
@@ -870,6 +887,87 @@ export class IntegrationRepository {
     });
   }
 
+  // Channels connected by one platform account, across every workspace.
+  // rootInternalId keeps the account that logged in (a Facebook user stays
+  // there after one of their Pages is picked), internalId is the account
+  // itself for platforms without pages
+  getActiveChannelsOfPlatformUser(providers: string[], platformUserId: string) {
+    return this._integration.model.integration.findMany({
+      where: {
+        deletedAt: null,
+        providerIdentifier: {
+          in: providers,
+        },
+        OR: [
+          { rootInternalId: platformUserId },
+          { internalId: platformUserId },
+        ],
+      },
+      select: {
+        id: true,
+        organizationId: true,
+      },
+    });
+  }
+
+  // Connected channels of the given providers with their tokens, for the
+  // daily authorization check and for revoking access before a deletion
+  async getActiveChannelsWithTokens(where: {
+    providers?: string[];
+    organizationId?: string;
+  }) {
+    const channels = await this._integration.model.integration.findMany({
+      where: {
+        deletedAt: null,
+        ...(where.providers
+          ? { providerIdentifier: { in: where.providers } }
+          : {}),
+        ...(where.organizationId
+          ? { organizationId: where.organizationId }
+          : {}),
+      },
+    });
+
+    return Promise.all(channels.map((c) => this.decryptTokens(c)));
+  }
+
+  // Another connected channel (in any workspace) for the same platform
+  // account: its authorization must not be revoked when this one is deleted
+  async isConnectedElsewhere(
+    providerIdentifier: string,
+    internalId: string,
+    excludeId: string
+  ) {
+    return !!(await this._integration.model.integration.findFirst({
+      where: {
+        id: { not: excludeId },
+        providerIdentifier,
+        internalId,
+        deletedAt: null,
+      },
+      select: { id: true },
+    }));
+  }
+
+  // Channels that have needed a reconnect (or were left half connected)
+  // since before the given date: nothing has touched them since they were
+  // flagged, so updatedAt is when that happened
+  getChannelsDisconnectedBefore(date: Date) {
+    return this._integration.model.integration.findMany({
+      where: {
+        deletedAt: null,
+        updatedAt: {
+          lt: date,
+        },
+        OR: [{ refreshNeeded: true }, { inBetweenSteps: true }],
+      },
+      select: {
+        id: true,
+        organizationId: true,
+      },
+    });
+  }
+
   async deleteChannel(org: string, id: string) {
     const hash = (value: string) =>
       createHash('md5').update(value).digest('hex');
@@ -881,13 +979,20 @@ export class IntegrationRepository {
       },
       select: {
         token: true,
+        name: true,
       },
     });
 
-    // Destroy the credentials of a deleted channel. Connecting the same
-    // account again revives this row through createOrUpdateIntegration with
-    // a new token, and it keeps the stored refresh token when the platform
-    // sends none, so the refresh token is cleared instead of hashed
+    // Destroy the credentials and the profile data of a deleted channel.
+    // Platforms (LinkedIn, Google, X) require their user data to be removed
+    // when the user disconnects. Connecting the same account again revives
+    // this row through createOrUpdateIntegration with a new token, name,
+    // username and picture. internalId stays as it is, because that lookup
+    // is how the row is found again. The stored refresh token is kept by
+    // createOrUpdateIntegration when the platform sends none, so it is
+    // cleared instead of hashed
+    await this.removePlatformPostIds({ integrationId: id, organizationId: org });
+
     return this._integration.model.integration.update({
       select: {
         id: true,
@@ -902,8 +1007,34 @@ export class IntegrationRepository {
           ? {
               token: hash(integration.token),
               refreshToken: null,
+              name: hash(integration.name),
+              picture: null,
+              profile: null,
             }
           : {}),
+      },
+    });
+  }
+
+  // The IDs and links the platform returned for published posts are platform
+  // data (YouTube requires deleting them with the channel), and so are the
+  // engagement numbers Insights stored for them. The post itself stays, it is
+  // the user's own content
+  private async removePlatformPostIds(where: {
+    organizationId: string;
+    integrationId?: string;
+  }) {
+    await this._metrics.model.postMetricSnapshot.deleteMany({ where });
+    await this._inboxStates.model.inboxCommentState.deleteMany({ where });
+
+    return this._posts.model.post.updateMany({
+      where: {
+        ...where,
+        OR: [{ releaseId: { not: null } }, { releaseURL: { not: null } }],
+      },
+      data: {
+        releaseId: null,
+        releaseURL: null,
       },
     });
   }
@@ -911,6 +1042,8 @@ export class IntegrationRepository {
   async deleteIntegrationsForAccount(org: string) {
     const hash = (value: string) =>
       createHash('md5').update(value).digest('hex');
+
+    await this.removePlatformPostIds({ organizationId: org });
 
     await this._posts.model.post.updateMany({
       where: {
